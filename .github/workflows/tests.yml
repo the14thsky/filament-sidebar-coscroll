@@ -18,7 +18,7 @@ jobs:
       fail-fast: true
       matrix:
         os: [ubuntu-latest, windows-latest]
-        php: [8.5, 8.4, 8.3, 8.2]
+        php: [8.6, 8.5, 8.4, 8.3, 8.2]
         # Laravel 11 is end-of-life and every release has open security advisories, which
         # Composer refuses to install, so it is no longer tested.
         laravel: [13.*, 12.*]
@@ -36,6 +36,10 @@ jobs:
         exclude:
           - laravel: 13.*
             php: 8.2
+          # Laravel 12's container calls spl_object_hash(), deprecated in PHP 8.6, and the
+          # printed notices mark every test risky. Laravel 13 covers PHP 8.6.
+          - laravel: 12.*
+            php: 8.6
           # Filament 4 shares Filament 5's sidebar code, so Linux covers it.
           - filament: 4.*
             os: windows-latest
@@ -57,7 +61,7 @@ jobs:
             composer-${{ matrix.os }}-${{ matrix.php }}-
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
