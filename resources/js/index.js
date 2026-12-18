@@ -4,6 +4,14 @@
  * and the top on the way up. A menu that fits stays pinned at the top.
  */
 (() => {
+    // A second copy of the script would track its own state but never see a scroll event, and
+    // its stale `top` would fight this one's.
+    if (window.__sidebarCoscrollBound) {
+        return;
+    }
+
+    window.__sidebarCoscrollBound = true;
+
     const MOBILE_CLASS = 'sidebar-coscroll-mobile';
 
     // Same query as Filament's `lg` breakpoint and the stylesheet. A rem query follows the
@@ -20,25 +28,31 @@
     let currentTop = null;
     let lastScrollY = window.scrollY;
     let closeTimer = null;
+    let isMobileCoScrolling = false;
+    let observer = null;
 
-    const setTop = (top) => {
-        if (top === currentTop) {
+    // Drops the records of the script's own attribute writes, so the observer only reacts to
+    // changes made by someone else and scrolling never schedules a measure.
+    const ignoreOwnMutations = () => observer?.takeRecords();
+
+    const setTop = (top, force = false) => {
+        if (top === currentTop && ! force) {
             return;
         }
 
         currentTop = top;
         sidebar.style.setProperty('top', `${top}px`, 'important');
+        ignoreOwnMutations();
     };
 
     const clampTop = (top) => Math.min(bounds.max, Math.max(bounds.min, top));
 
     /**
      * Layout is only read here, never in the scroll handler, so scrolling does not force a
-     * reflow after each `top` write.
+     * reflow after each `top` write. `lastScrollY` is left to the scroll handler: resetting it here
+     * would drop a scroll that has happened but whose event is still pending.
      */
     const measure = () => {
-        lastScrollY = window.scrollY;
-
         if (! sidebar) {
             return;
         }
@@ -51,6 +65,7 @@
             currentTop = null;
             sidebar.style.removeProperty('top');
             sidebar.style.removeProperty('margin-top');
+            ignoreOwnMutations();
 
             return;
         }
@@ -71,7 +86,9 @@
             max,
         };
 
-        setTop(clampTop(currentTop ?? (desktop ? sidebar.getBoundingClientRect().top : 0)));
+        // Always written: a Livewire morph of the sidebar component strips the inline style, and
+        // the value it had may be the one already cached.
+        setTop(clampTop(currentTop ?? (desktop ? sidebar.getBoundingClientRect().top : 0)), true);
     };
 
     const onScroll = () => {
@@ -86,8 +103,9 @@
 
     /**
      * The mobile class outlives `fi-sidebar-open` until the slide-out finishes, otherwise the
-     * drawer snaps back to `fixed` mid-transition. Only acts on a real change, because the
-     * class observer also sees this function's own class writes. Returns whether it measured.
+     * drawer snaps back to `fixed` mid-transition. The state lives in `isMobileCoScrolling`
+     * rather than the class, because a Livewire morph of the sidebar component strips the class:
+     * it is then put back without losing the drawer's position. Returns whether it measured.
      */
     const syncMobileState = () => {
         if (! sidebar) {
@@ -95,26 +113,30 @@
         }
 
         const shouldCoScroll = isMobileDrawerEnabled() && ! isDesktop() && sidebar.classList.contains('fi-sidebar-open');
-        const isCoScrolling = sidebar.classList.contains(MOBILE_CLASS);
 
         if (shouldCoScroll) {
             clearTimeout(closeTimer);
             closeTimer = null;
 
-            if (isCoScrolling) {
+            if (isMobileCoScrolling && sidebar.classList.contains(MOBILE_CLASS)) {
                 return false;
             }
 
-            currentTop = null;
+            if (! isMobileCoScrolling) {
+                isMobileCoScrolling = true;
+                currentTop = null;
+            }
+
             sidebar.classList.add(MOBILE_CLASS);
             measure();
 
             return true;
         }
 
-        if (isCoScrolling && ! closeTimer) {
+        if (isMobileCoScrolling && ! closeTimer) {
             closeTimer = setTimeout(() => {
                 closeTimer = null;
+                isMobileCoScrolling = false;
                 sidebar?.classList.remove(MOBILE_CLASS);
                 measure();
             }, isDesktop() ? 0 : 350);
@@ -124,7 +146,6 @@
     };
 
     let resizeObserver = null;
-    let classObserver = null;
     let frame = null;
 
     // Debounced so the read happens after layout settles, not mid-resize.
@@ -148,9 +169,11 @@
         currentTop = null;
         clearTimeout(closeTimer);
         closeTimer = null;
+        isMobileCoScrolling = false;
 
         resizeObserver?.disconnect();
-        classObserver?.disconnect();
+        observer?.disconnect();
+        observer = null;
 
         if (! sidebar) {
             return;
@@ -160,25 +183,23 @@
         resizeObserver.observe(sidebar);
 
         // Toggling `fi-sidebar-open` on desktop can switch the sidebar between `fixed` and sticky.
-        classObserver = new MutationObserver(() => {
+        // `style` is watched because a Livewire morph of the sidebar component (`refresh-sidebar`)
+        // removes the inline `top` and `margin-top`; the script's own writes are ignored.
+        observer = new MutationObserver(() => {
             if (! syncMobileState()) {
                 scheduleMeasure();
             }
         });
-        classObserver.observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+        observer.observe(sidebar, { attributes: true, attributeFilter: ['class', 'style'] });
 
         if (! syncMobileState()) {
             measure();
         }
     };
 
-    if (! window.__sidebarCoscrollBound) {
-        window.__sidebarCoscrollBound = true;
-
-        window.addEventListener('scroll', onScroll, { passive: true });
-        window.addEventListener('resize', scheduleMeasure);
-        document.addEventListener('livewire:navigated', init);
-    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', scheduleMeasure);
+    document.addEventListener('livewire:navigated', init);
 
     init();
 })();
